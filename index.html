@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Psych Study Arcade</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- non-blocking: if the font host is unreachable (LAN-only play) the page still renders at once with the fallback -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap"></noscript>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* music toggle: same box as the speaker button (.sfx-btn); dimmed note + slash when muted */
+  .sfx-btn + .mus-btn { margin-left: 8px; }
+  .mus-btn[aria-pressed="true"] .mus-note { opacity: 0.45; }
+</style>
+</head>
+<body>
+<div class="sky" aria-hidden="true">
+  <span class="sky-sun"></span>
+  <span class="sky-cloud c1"></span><span class="sky-cloud c2"></span><span class="sky-cloud c3"></span>
+  <span class="sky-cloud c4"></span><span class="sky-cloud c5"></span>
+  <span class="sky-city"></span>
+</div>
+<header class="topbar">
+  <button id="homeBtn" class="ghost" hidden>← Modes</button>
+  <h1 id="appTitle" class="px-title">Psych Study Arcade</h1>
+  <button id="sfxBtn" class="px-btn sfx-btn" type="button" aria-pressed="false" aria-label="Mute sound effects" title="Sound on/off">
+    <svg viewBox="0 0 13 13" aria-hidden="true" fill="currentColor">
+      <rect x="1" y="4" width="3" height="5"/><rect x="4" y="3" width="1" height="7"/><rect x="5" y="2" width="1" height="9"/><rect x="6" y="1" width="1" height="11"/>
+      <g class="sfx-on"><rect x="8" y="5" width="1" height="3"/><rect x="10" y="3" width="1" height="7"/><rect x="9" y="4" width="1" height="1"/><rect x="9" y="8" width="1" height="1"/><rect x="11" y="2" width="1" height="1"/><rect x="11" y="10" width="1" height="1"/></g>
+      <g class="sfx-off"><rect x="8" y="4" width="1" height="1"/><rect x="9" y="5" width="1" height="1"/><rect x="10" y="6" width="1" height="1"/><rect x="11" y="7" width="1" height="1"/><rect x="12" y="8" width="1" height="1"/><rect x="12" y="4" width="1" height="1"/><rect x="11" y="5" width="1" height="1"/><rect x="9" y="7" width="1" height="1"/><rect x="8" y="8" width="1" height="1"/></g>
+    </svg>
+  </button>
+  <button id="musBtn" class="px-btn sfx-btn mus-btn" type="button" aria-pressed="false" aria-label="Mute music" title="Music on/off">
+    <svg viewBox="0 0 13 13" aria-hidden="true" fill="currentColor">
+      <g class="mus-note"><rect x="4" y="1" width="8" height="2"/><rect x="4" y="3" width="1" height="6"/><rect x="11" y="3" width="1" height="5"/>
+        <rect x="1" y="9" width="4" height="2"/><rect x="2" y="8" width="2" height="1"/><rect x="2" y="11" width="2" height="1"/>
+        <rect x="8" y="8" width="4" height="2"/><rect x="9" y="7" width="2" height="1"/><rect x="9" y="10" width="2" height="1"/></g>
+      <g class="sfx-off"><rect x="0" y="12" width="2" height="1"/><rect x="1" y="11" width="2" height="1"/><rect x="2" y="10" width="2" height="1"/><rect x="3" y="9" width="2" height="1"/><rect x="4" y="8" width="2" height="1"/><rect x="5" y="7" width="2" height="1"/><rect x="6" y="6" width="2" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="8" y="4" width="2" height="1"/><rect x="9" y="3" width="2" height="1"/><rect x="10" y="2" width="2" height="1"/><rect x="11" y="1" width="2" height="1"/><rect x="12" y="0" width="1" height="1"/></g>
+    </svg>
+  </button>
+  <div id="mastery" class="mastery" title="Questions answered correctly at least once"></div>
+</header>
+<main id="app"></main>
+
+<script>
+  // ---- Chapter contract (see data/SCHEMA.md) ---------------------------------
+  // Each data/chNN.js calls window.registerChapter({ num, title, source, questions, facts }).
+  window.CHAPTERS = {};
+  window.registerChapter = function (c) { if (c && typeof c.num === "number") window.CHAPTERS[c.num] = c; };
+  // A practice exam would call window.registerExam({ num, title, short, unit, scope, note, figures, questions }). There is none yet.
+  window.EXAMS = {};
+  window.registerExam = function (e) { e.questions.forEach(q => { if (q.fig) q.svg = e.figures[q.fig]; }); window.EXAMS[e.num] = e; };
+  // ---- Mode contract -------------------------------------------------------
+  // Each file in modes/ calls window.registerMode({ id, name, tagline, inspiredBy, order, mount(el, api, opts) }).
+  // mount() renders into `el` and may return a cleanup function (called when leaving the mode). The multiplayer
+  // modes also take opts.joinCode (from a #join-ABCDEF link) and hang two extras on their cleanup function:
+  // cleanup.confirmLeave(button) -> false to ask for a second click, cleanup.join(code) -> true if handled.
+  // A mode with `exam: 4` plays that practice exam instead of the picked chapters, and gets its own menu section.
+  // Several chapters can be picked at once: api.data is then a mix built by chapters.js (read its header).
+  // api = { data (current chapter or mix), chapters (numbers), chapter (its number, or "9+12" for a mix), chapterLabel, record(qid, correct, chapterNum?), stats(chapterNum?), home(), shuffle(arr) }
+  window.MODES = [];
+  window.registerMode = function (m) { window.MODES.push(m); };
+</script>
+<script src="sfx.js"></script>
+<script src="music.js"></script>
+<script src="data/ch01.js"></script>
+<script src="data/ch02.js"></script>
+<script src="data/ch03.js"></script>
+<script src="data/ch06.js"></script>
+<script src="data/ch07.js"></script>
+<script src="data/ch08.js"></script>
+<script src="data/ch09.js"></script>
+<script src="data/ch10.js"></script>
+<script src="data/ch11.js"></script>
+<script src="data/ch15.js"></script>
+<script src="data/ch16.js"></script>
+<script src="chapters.js"></script>
+<script src="office.js"></script>
+<script src="modes/custom.js"></script>
+<script src="modes/farflung.js"></script>
+<script src="modes/wordle.js"></script>
+<script src="modes/clinic.js"></script>
+<script src="engine.js"></script>
+<script src="net.js"></script>
+<script src="modes/vs.js"></script>
+<script>
+(function () {
+  const KEY = "psych-progress";          // { chapterNum: { qid: { right, wrong } } }
+  const CH_KEY = "psych-chapter";
+  const app = document.getElementById("app");
+  const homeBtn = document.getElementById("homeBtn");
+  const HOME_LABEL = homeBtn.textContent;
+  const masteryEl = document.getElementById("mastery");
+  let cleanup = null;
+  const sfxBtn = document.getElementById("sfxBtn");
+  function sfx(name) { try { window.SFX && window.SFX.play(name); } catch (e) {} }
+  function syncSfxBtn() {
+    const m = !!(window.SFX && window.SFX.muted);
+    sfxBtn.setAttribute("aria-pressed", String(m));
+    sfxBtn.setAttribute("aria-label", m ? "Unmute sound effects" : "Mute sound effects");
+  }
+  if (!window.SFX) sfxBtn.hidden = true;
+  sfxBtn.addEventListener("click", () => {
+    if (!window.SFX) return;
+    try { window.SFX.toggle(); } catch (e) {}
+    syncSfxBtn();
+    sfx("click");
+  });
+  syncSfxBtn();
+
+  // ---- background music (music.js): its own mute, starts on the first user gesture ----
+  const musBtn = document.getElementById("musBtn");
+  function music(fn, arg) { try { window.MUSIC && window.MUSIC[fn](arg); } catch (e) {} }
+  function syncMusBtn() {
+    const m = !!(window.MUSIC && window.MUSIC.muted);
+    musBtn.setAttribute("aria-pressed", String(m));
+    musBtn.setAttribute("aria-label", m ? "Unmute music" : "Mute music");
+  }
+  if (!window.MUSIC) musBtn.hidden = true;
+  musBtn.addEventListener("click", () => {
+    music("toggle");
+    syncMusBtn();
+    sfx("click");
+  });
+  syncMusBtn();
+  music("start");
+  document.addEventListener("visibilitychange", () => music(document.hidden ? "pause" : "resume"));
+  if (document.hidden) music("pause");
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function loadAll() { try { return JSON.parse(get(KEY)) || {}; } catch (e) { return {}; } }
+  function saveAll(p) { set(KEY, JSON.stringify(p)); }
+
+  const nums = Object.keys(window.CHAPTERS).map(Number).sort((a, b) => a - b);
+  const MIX = window.CHAPTER_MIX;
+  let picked = MIX.clean((get(CH_KEY) || "").split(","));      // chapter numbers, in order; never empty
+  if (!picked.length) picked = [nums[0]];
+  let latest = picked[0];                                     // the chapter to keep when "Pick several" is turned off
+  let several = picked.length > 1;                             // chips add and remove instead of switching
+  let data = MIX.build(picked);
+  function pick(list) {
+    picked = list; data = MIX.build(picked); set(CH_KEY, picked.join(",")); showMenu();
+  }
+
+  function chapterStats(n) { return loadAll()[n] || {}; }
+  function mastered(n) {
+    const c = window.CHAPTERS[n], p = chapterStats(n);
+    return c ? c.questions.filter(q => p[q.id] && p[q.id].right > 0).length : 0;
+  }
+
+  const api = {
+    get data() { return data; },
+    get chapters() { return picked; },
+    get chapter() { return picked.length > 1 ? picked.join("+") : picked[0]; },
+    get chapterLabel() { return MIX.label(picked); },
+    record(qid, correct, chapterNum) {
+      const m = MIX.find(qid);                                 // a question from a mix names its own chapter
+      const n = m ? m.ch : window.CHAPTERS[chapterNum] ? chapterNum : picked[0];
+      if (m) qid = m.q.id;
+      const all = loadAll();
+      const p = all[n] || (all[n] = {});
+      const r = p[qid] || { right: 0, wrong: 0 };
+      if (correct) r.right++; else r.wrong++;
+      p[qid] = r; saveAll(all); renderMastery();
+    },
+    stats(n) {                                                 // n: one chapter or exam instead of the picked ones
+      if (n) { const p = chapterStats(n), out = {}; Object.keys(p).forEach(id => { out[n * MIX.STEP + Number(id)] = p[id]; }); return out; }
+      if (picked.length === 1) return chapterStats(picked[0]);
+      const all = loadAll(), out = {};
+      picked.forEach(n => Object.keys(all[n] || {}).forEach(id => { out[n * MIX.STEP + Number(id)] = all[n][id]; }));
+      return out;
+    },
+    home() { showMenu(); },
+    shuffle(arr) {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+      return a;
+    }
+  };
+
+  function renderMastery() {
+    if (!data) { masteryEl.textContent = ""; return; }
+    const total = data.questions.length, done = picked.reduce((sum, n) => sum + mastered(n), 0);
+    masteryEl.innerHTML = `<span class="bar"><span style="width:${(done / total) * 100}%"></span></span> Ch ${MIX.ranges(picked)}: ${done}/${total}`;
+  }
+
+  function teardown() {
+    if (typeof cleanup === "function") { try { cleanup(); } catch (e) { console.error(e); } }
+    cleanup = null;
+    app.innerHTML = "";
+    app.className = "";
+  }
+
+  function chapterPicker() {
+    return `<nav class="chapters" aria-label="${several ? "Choose chapters" : "Choose a chapter"}">${nums.map(n => {
+      const c = window.CHAPTERS[n], pct = Math.round((mastered(n) / c.questions.length) * 100);
+      return `<button class="chip ${picked.includes(n) ? "on" : ""}" data-ch="${n}" title="Chapter ${n}: ${esc(c.title)} (${pct}% mastered)" aria-pressed="${picked.includes(n)}">
+        <span class="chip-n">${n}</span><span class="chip-bar"><span style="width:${pct}%"></span></span></button>`;
+    }).join("")}</nav>`;
+  }
+
+  function card(m, featured) {
+    return `
+            <button class="card ${featured ? "featured" : ""}" data-id="${m.id}">
+              ${featured ? '<span class="badge">Start here</span>' : ""}
+              <span class="card-name">${esc(m.name)}</span>
+              <span class="card-tag">${esc(m.tagline || "")}</span>
+              ${featured && window.OFFICE ? `<span class="card-faces" aria-hidden="true">${"<canvas width=\"48\" height=\"40\"></canvas>".repeat(5)}</span>` : ""}
+              ${m.inspiredBy ? `<span class="card-insp">Inspired by ${esc(m.inspiredBy)}</span>` : ""}
+            </button>`;
+  }
+  function examSection(n, modes) {
+    const e = MIX.exam(n), p = chapterStats(e.ch), done = window.EXAMS[n].questions.filter(q => p[q.id] && p[q.id].right > 0).length;
+    return `
+        <section class="exam-box" aria-label="${esc(e.title)}">
+          <h2 class="ch-title">${esc(e.title)}</h2>
+          <p class="lede">${e.questions.length} questions on ${esc(e.scope)}. ${done ? `You have gotten ${done} of them right so far.` : esc(e.note)}</p>
+          <div class="cards">${modes.map(m => card(m)).join("")}</div>
+        </section>`;
+  }
+
+  function showMenu() {
+    teardown();
+    homeBtn.textContent = HOME_LABEL;
+    clearJoinLink();
+    homeBtn.hidden = true;
+    music("setIntensity", 0);
+    renderMastery();
+    const c = data, name = MIX.label(picked);
+    if (!c) { app.innerHTML = `<p class="error">No chapters loaded.</p>`; return; }
+    const sorted = window.MODES.slice().sort((a, b) => (a.order || 99) - (b.order || 99));
+    const modes = sorted.filter(m => !m.exam);
+    app.innerHTML = `
+      <section class="menu">
+        ${Object.keys(window.EXAMS).map(Number).map(n => examSection(n, sorted.filter(m => m.exam === n))).join("")}
+        <div class="pick-row">
+          <p class="pick-label">${several ? "Chapters" : "Chapter"}</p>
+          <button class="ghost pick-btn ${several ? "on" : ""}" id="severalBtn" aria-pressed="${several}">Pick several</button>
+          <button class="ghost pick-btn" id="allBtn">All</button>
+        </div>
+        ${chapterPicker()}
+        <h2 class="ch-title">${picked.length > 1 ? esc(name) : `${esc(name)}: ${esc(c.title)}`}</h2>
+        <p class="lede">${c.questions.length} questions. ${esc(c.source || "")}</p>
+        <div class="cards">
+          ${modes.map((m, i) => card(m, i === 0)).join("")}
+        </div>
+        <button class="ghost small" id="resetBtn">Reset ${esc(name)} progress</button>
+      </section>`;
+    if (window.OFFICE) {                                       // one patient, from calm to berserk
+      const id = api.shuffle(window.OFFICE.order)[0];
+      app.querySelectorAll(".card-faces canvas").forEach((cv, i) => window.OFFICE.portrait(cv, id, i));
+    }
+    app.querySelectorAll(".card").forEach(b => b.addEventListener("click", () => openMode(b.dataset.id)));
+    app.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
+      const n = Number(b.dataset.ch), has = picked.includes(n);
+      sfx(has && picked.length === 1 ? "click" : "select");
+      if (!several || !has) latest = n;
+      if (!several) pick([n]);
+      else if (!has) pick(MIX.clean(picked.concat(n)));
+      else if (picked.length > 1) pick(picked.filter(x => x !== n));   // the last one stays
+      app.querySelector(`.chip[data-ch="${n}"]`).focus();
+    }));
+    document.getElementById("severalBtn").addEventListener("click", () => {
+      sfx("click");
+      several = !several;
+      pick(several ? picked : [picked.includes(latest) ? latest : picked[0]]);
+      document.getElementById("severalBtn").focus();
+    });
+    document.getElementById("allBtn").addEventListener("click", () => {
+      sfx("select");
+      several = true;
+      pick(nums.slice());
+      document.getElementById("allBtn").focus();
+    });
+    const resetBtn = document.getElementById("resetBtn");
+    let armed = false;
+    resetBtn.addEventListener("click", () => {
+      sfx("click");
+      if (!armed) { armed = true; resetBtn.textContent = `Click again to clear ${name} progress`; return; }
+      const all = loadAll(); picked.forEach(n => { delete all[n]; }); saveAll(all);
+      armed = false; showMenu();
+      const r = document.getElementById("resetBtn"); if (r) r.textContent = "Progress cleared";
+    });
+  }
+
+  // "#join-ABCDEF" (the link an online host shares) opens Therapy Race with the code filled in.
+  // The player still picks a name and presses Join. The host's chosen game decides what is played.
+  function linkCode() {
+    const m = /^#join-([a-z]{6})$/i.exec(location.hash);
+    return m ? m[1].toUpperCase() : "";
+  }
+  function clearJoinLink() {            // so the same link works again later, and a reload stays on the menu
+    if (!/^#join-/i.test(location.hash)) return;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  }
+  function openJoinLink() {
+    const code = linkCode();
+    if (!code) return false;
+    if (cleanup && typeof cleanup.join === "function" && cleanup.join(code)) return true;
+    openMode("vsrace", { joinCode: code });
+    return true;
+  }
+  window.addEventListener("hashchange", openJoinLink);
+
+  function openMode(id, opts) {
+    const m = window.MODES.find(x => x.id === id);
+    if (!m) return;
+    teardown();
+    homeBtn.textContent = HOME_LABEL;
+    homeBtn.hidden = false;
+    app.className = "mode mode-" + id;
+    music("setIntensity", 1);   // modes may override after mount
+    sfx("start");
+    try { cleanup = m.mount(app, api, opts || {}) || null; }
+    catch (e) { console.error(e); app.innerHTML = `<p class="error">This mode hit an error: ${esc(e.message)}</p>`; }
+  }
+
+  homeBtn.addEventListener("click", () => {
+    sfx("click");
+    if (cleanup && typeof cleanup.confirmLeave === "function" && !cleanup.confirmLeave(homeBtn)) return;
+    showMenu();
+  });
+  renderMastery();
+  if (!openJoinLink()) showMenu();
+})();
+</script>
+</body>
+</html>
